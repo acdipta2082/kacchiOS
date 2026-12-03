@@ -221,6 +221,7 @@ static int time_quantum = DEFAULT_QUANTUM;
 static int ticks_left = DEFAULT_QUANTUM;
 static int aging_enabled = 1;
 static int preemptive = 0;
+static int scheduling_on = 0;      /* 0 = shell mode, ticks are ignored */
 
 //stable insertion sort: highest priority first, ties keep FIFO order 
 static void sort_queue(void)
@@ -302,7 +303,11 @@ static void reset_priority(PCB* p)
 }
 //called once per timer tick, from the timer ISR (interrupts already off) 
 void scheduler_tick(void)
-{
+{	
+	if (!scheduling_on)
+	{
+		return;
+	}
 	PCB* cur = get_current_process();
 
 	age_waiting_processes();
@@ -398,4 +403,12 @@ int scheduler_set_priority(PCB* p, int priority)
 	p->priority = priority;
 	irq_restore(flags);
 	return 1;
+}
+
+void scheduler_set_running(int on)
+{
+	unsigned int flags = irq_save();
+	scheduling_on = on;
+	ticks_left = time_quantum;
+	irq_restore(flags);
 }

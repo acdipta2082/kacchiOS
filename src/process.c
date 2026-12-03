@@ -4,6 +4,13 @@
 #include "serial.h"
 
 #define PRINT(s) serial_puts(s)
+static void print_number(int32_t n);   
+static int trace_on = 0;
+
+void process_set_trace(int on)
+{
+    trace_on = on;
+}
 
 static PCB process_table[MAX_PROCESSES];
 static PCB* current_process = NULL;
@@ -60,9 +67,20 @@ void set_current_process(PCB* p)
 
 void set_state(PCB* p, int32_t state)
 {
-    if (p != NULL) {
-        p->state = state;
+    if (p == NULL) {
+        return;
     }
+
+    if (trace_on && p->state != state) {
+        PRINT("[state] pid ");
+        print_number(p->pid);
+        PRINT(" ");
+        PRINT(state_name(p->state));
+        PRINT(" -> ");
+        PRINT(state_name(state));
+        PRINT("\n");
+    }
+    p->state = state;
 }
 
 /* ---------- utility functions ---------- */
@@ -291,4 +309,36 @@ void process_reap(void)
     }
 
     irq_restore(flags);
+}
+static void print_hex_p(unsigned int n)
+{
+    const char* h = "0123456789abcdef";
+    PRINT("0x");
+    for (int i = 28; i >= 0; i -= 4) {
+        char c[2];
+        c[0] = h[(n >> i) & 0xf];
+        c[1] = '\0';
+        PRINT(c);
+    }
+}
+
+/* which process owns which stack */
+void print_process_memory(void)
+{
+    process_table_init();
+    for (int i = 0; i < MAX_PROCESSES; i++) {
+        PCB* p = &process_table[i];
+        if (p->state == UNUSED) {
+            continue;
+        }
+        PRINT("  pid ");
+        print_number(p->pid);
+        PRINT(p->pid < 10 ? "   " : "  ");
+        pad(p->name, 10);
+        PRINT("stack ");
+        print_hex_p((unsigned int)p->stack_base);
+        PRINT("  ");
+        PRINT(state_name(p->state));
+        PRINT("\n");
+    }
 }

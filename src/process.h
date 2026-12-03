@@ -50,5 +50,7 @@ int32_t get_pid(PCB* p);
 int32_t get_state(PCB* p);
 const char* state_name(int32_t state);
 void print_process_table(void);
+void print_process_memory(void);
+void process_set_trace(int on);
 
 #endif
