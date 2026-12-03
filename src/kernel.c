@@ -97,18 +97,20 @@ static void print_help(void)
     heading("PROCESS\n");
     serial_puts("  programs        list programs you can spawn\n");
     serial_puts("  spawn P [PRIO]  create a process (priority 1-9)\n");
-    serial_puts("  ps              process table\n");
+    serial_puts("  ps              process table (READY/CURRENT/BLOCKED/TERMINATED)\n");
     serial_puts("  kill PID        terminate a process\n");
     serial_puts("  reap            free stacks of terminated processes\n");
+    serial_puts("  send PID TEXT   IPC: message a process (wakes it if BLOCKED)\n");
     heading("SCHEDULER\n");
     serial_puts("  run             schedule READY processes until they finish\n");
     serial_puts("  q1..q9          set the time quantum (ticks)\n");
     serial_puts("  aging on|off    turn aging on or off\n");
     serial_puts("  trace on|off    print every state transition live\n");
-    heading("IPC\n");
-    serial_puts("  send PID TEXT   send a message to a process\n");
-    heading("DEMOS\n");
-    serial_puts("  demo aging | demo ipc | test | clear\n\n");
+    heading("SHORTCUTS\n");
+    serial_puts("  demo aging      automatic aging OFF vs ON comparison\n");
+    serial_puts("  demo ipc        automatic BLOCKED + IPC check\n");
+    serial_puts("  test            run everything in order\n");
+    serial_puts("  clear           clear the screen\n\n");
 }
 
 /* ---------- memory view ---------- */
