@@ -1,62 +1,42 @@
-/* memory.c - Memory Manager implementation for kacchiOS
+/* memory.c - Memory manager: process stacks and the kernel heap
  *
- * Component Ownership:
- *   - Person 1 (Core):
- *       * memory_init() baseline
- *       * alloc_stack() / alloc_stack_sized()
- *       * free_stack()
- *       * kmalloc() First-Fit interface
- *       * Serial debug logging helpers
- *   - Person 2 (Advanced / Extension):
- *       * Robust kfree() with bounds validation, alignment checks, and double-free defense
- *       * Bidirectional boundary coalescing (O(1) forward and backward defragmentation)
- *       * Bonus: Explicit Doubly-Linked Free List for O(free blocks) allocation
- *       * Memory leak audit & detection subsystem (memory_check_leaks, memory_verify_no_leaks)
- *       * Process termination integration helper (process_cleanup_memory)
- *       * Comprehensive test suite verifying 40+ cycles, fragmentation reuse, coalescing, and guards
+ * Stacks are 32 fixed 4 KB slots tracked by a "used" flag per slot.
+ *
+ * The heap is one 128 KB array split into blocks. Every block starts with
+ * a header, and headers are linked two ways:
+ *   - physically (next/prev), in address order, so kfree() can find and
+ *     merge neighbouring free blocks in O(1);
+ *   - in an explicit free list (free_next/free_prev), so kmalloc() only
+ *     looks at free blocks.
+ *
+ * All allocations are logged over serial with a [MEM] prefix.
  */
 
 #include "memory.h"
 #include "serial.h"
 
-/* Undefine compatibility macro so the real function can be defined */
+/* Remove the alloc_stack() macro from memory.h so the function itself can be defined */
 #undef alloc_stack
 
-/* Magic signature for heap block integrity checking ('KACH') */
+/* Stored in every valid header ("KACH" in ASCII) to detect corruption and bad pointers */
 #define BLOCK_MAGIC 0x4B414348
 
 /*
- * Heap Block Header (32 bytes, strictly preserving 16-byte alignment)
- *
- * Physical layout fields:
- *   - size: payload capacity in bytes (excluding this header)
- *   - is_free: 1 if block is free, 0 if allocated
- *   - next: next contiguous physical block in memory
- *   - prev: previous contiguous physical block in memory (enables O(1) backward coalescing)
- *
- * Explicit free list fields (Person 2 Bonus 10% Rubric):
- *   - free_next: next block in doubly-linked list of free blocks
- *   - free_prev: previous block in doubly-linked list of free blocks
- *
- * Integrity & Alignment:
- *   - magic: guard signature (0x4B414348)
- *   - padding: pads header to exactly 32 bytes (32 % 16 == 0)
+ * Heap block header. It is exactly 32 bytes, a multiple of 16, so the
+ * payload that follows it stays 16-byte aligned.
  */
 typedef struct block_header {
-    size_t size;                    /* Usable payload size in bytes */
+    size_t size;                    /* Payload size in bytes, excluding this header */
     uint32_t is_free;               /* 1 if block is free, 0 if allocated */
     struct block_header* next;      /* Next physical block in memory */
     struct block_header* prev;      /* Previous physical block in memory */
     struct block_header* free_next; /* Next free block in explicit free list */
     struct block_header* free_prev; /* Previous free block in explicit free list */
     uint32_t magic;                 /* Integrity guard word */
-    uint32_t padding;               /* Padding for strict 16-byte alignment (32 bytes total) */
+    uint32_t padding;               /* Pads the header to 32 bytes */
 } block_header_t;
 
-/*
- * Static memory arenas:
- * Guaranteed 16-byte aligned and placed in .bss (zero-initialized at boot)
- */
+/* Memory pools. They live in .bss, which boot.S zeroes at startup. */
 static uint8_t stack_pool[MAX_STACKS][STACK_SIZE] __attribute__((aligned(16)));
 static uint8_t stack_used[MAX_STACKS];
 
@@ -65,9 +45,7 @@ static block_header_t* heap_head = NULL;
 static block_header_t* free_list_head = NULL;
 static int memory_initialized = 0;
 
-/*
- * Internal Debug Formatter Helpers (using serial driver)
- */
+/* ---------- Serial print helpers ---------- */
 static void mem_print_dec(uint32_t n) {
     char buf[12];
     int i = 0;
@@ -96,11 +74,9 @@ static void mem_print_hex(uint32_t n) {
     }
 }
 
-/*
- * ============================================================================
- * Free List Operations (Person 2 Bonus: Explicit Doubly-Linked Free List)
- * ============================================================================
- */
+/* ---------- Free list ---------- */
+
+/* Add a block to the front of the free list. */
 static void free_list_insert(block_header_t* block) {
     if (block == NULL) {
         return;
@@ -113,6 +89,7 @@ static void free_list_insert(block_header_t* block) {
     free_list_head = block;
 }
 
+/* Unlink a block from the free list. */
 static void free_list_remove(block_header_t* block) {
     if (block == NULL) {
         return;
@@ -131,22 +108,18 @@ static void free_list_remove(block_header_t* block) {
     block->free_next = NULL;
 }
 
-/*
- * ============================================================================
- * Memory Manager Initialization
- * ============================================================================
- */
+/* ---------- Initialization ---------- */
 void memory_init(void) {
     if (memory_initialized) {
         return;
     }
 
-    /* Initialize stack slots as free */
+    /* Every stack slot starts free */
     for (int i = 0; i < MAX_STACKS; i++) {
         stack_used[i] = 0;
     }
 
-    /* Initialize heap as one large contiguous free block */
+    /* The whole heap starts as one free block */
     heap_head = (block_header_t*)heap_pool;
     heap_head->size = HEAP_SIZE - sizeof(block_header_t);
     heap_head->is_free = 1;
@@ -157,7 +130,7 @@ void memory_init(void) {
     heap_head->magic = BLOCK_MAGIC;
     heap_head->padding = 0;
 
-    /* Add root block to the explicit free list */
+    /* ...which is the only entry in the free list */
     free_list_head = heap_head;
 
     memory_initialized = 1;
@@ -167,18 +140,10 @@ void memory_init(void) {
     serial_puts(" [Explicit Free List Enabled]\n");
 }
 
-/*
- * ============================================================================
- * Stack Allocation & Deallocation (Person 1)
- * ============================================================================
- */
+/* ---------- Stack allocation ---------- */
 
-/*
- * alloc_stack:
- * Allocates a fixed 4096-byte block for a process stack.
- * Returns the LOW address (base pointer) of the allocated block, 16-byte aligned.
- * Returns NULL if all slots are in use.
- */
+/* Claim the first free stack slot and return its base (low) address,
+ * or NULL if all 32 slots are in use. */
 void* alloc_stack(void) {
     if (!memory_initialized) {
         memory_init();
@@ -205,7 +170,7 @@ void* alloc_stack(void) {
     return NULL;
 }
 
-/* Sized variant to satisfy Document 1 / Teacher's Guide signature */
+/* Same as alloc_stack(), but rejects requests larger than one slot. */
 void* alloc_stack_sized(size_t size) {
     if (size > STACK_SIZE) {
         serial_puts("[MEM] alloc_stack: requested size exceeds 4096 bytes\n");
@@ -214,11 +179,8 @@ void* alloc_stack_sized(size_t size) {
     return alloc_stack();
 }
 
-/*
- * free_stack:
- * Marks a stack block as free so it can be reused immediately.
- * Expects the same base pointer originally returned by alloc_stack().
- */
+/* Mark a stack slot free again. ptr must be the base address returned by
+ * alloc_stack(); unknown pointers and double frees are reported and ignored. */
 void free_stack(void* ptr) {
     if (ptr == NULL) {
         return;
@@ -249,13 +211,12 @@ void free_stack(void* ptr) {
     serial_puts("\n");
 }
 
+/* ---------- Heap allocation ---------- */
+
 /*
- * ============================================================================
- * Heap Allocation (kmalloc) - Enhanced by Person 2 with Explicit Free List
- * ============================================================================
- * Traverses only the explicit free list for O(free blocks) search time.
- * Splitting maintains both physical boundaries and the free list links.
- * Every returned payload is strictly 16-byte aligned.
+ * First fit: walk the free list and take the first block that is big
+ * enough. If the block is much larger than needed, split it and leave the
+ * remainder in the free list. Returns a 16-byte-aligned pointer, or NULL.
  */
 void* kmalloc(size_t size) {
     if (!memory_initialized) {
@@ -266,7 +227,7 @@ void* kmalloc(size_t size) {
         return NULL;
     }
 
-    /* Round up requested size to multiple of 16 bytes for strict alignment */
+    /* Round the size up to a multiple of 16 to keep every block aligned */
     size_t aligned_size = (size + 15) & ~((size_t)15);
 
     block_header_t* curr = free_list_head;
@@ -279,7 +240,7 @@ void* kmalloc(size_t size) {
         }
 
         if (curr->size >= aligned_size) {
-            /* Check if remaining space is large enough to split into a new block */
+            /* Split only if the leftover can hold a header plus at least 16 bytes */
             if (curr->size >= aligned_size + sizeof(block_header_t) + 16) {
                 block_header_t* new_block = (block_header_t*)((uint8_t*)(curr + 1) + aligned_size);
                 new_block->size = curr->size - aligned_size - sizeof(block_header_t);
@@ -287,7 +248,7 @@ void* kmalloc(size_t size) {
                 new_block->magic = BLOCK_MAGIC;
                 new_block->padding = 0;
 
-                /* Physical link updates */
+                /* Insert the new block after curr in address order */
                 new_block->next = curr->next;
                 new_block->prev = curr;
                 if (curr->next != NULL) {
@@ -296,7 +257,7 @@ void* kmalloc(size_t size) {
                 curr->next = new_block;
                 curr->size = aligned_size;
 
-                /* Free list updates: replace curr with new_block */
+                /* new_block takes curr's place in the free list */
                 new_block->free_prev = curr->free_prev;
                 new_block->free_next = curr->free_next;
                 if (curr->free_prev != NULL) {
@@ -310,7 +271,7 @@ void* kmalloc(size_t size) {
                 curr->free_prev = NULL;
                 curr->free_next = NULL;
             } else {
-                /* Exact match / fragment too small: detach curr from free list */
+                /* Leftover too small to split: hand out the whole block */
                 free_list_remove(curr);
             }
 
@@ -334,23 +295,20 @@ void* kmalloc(size_t size) {
     return NULL;
 }
 
+/* ---------- Heap deallocation ---------- */
+
 /*
- * ============================================================================
- * Heap Deallocation (kfree) - Person 2
- * ============================================================================
- * Advanced deallocation with:
- *   1. Validation: NULL check, bounds check, alignment check, magic check
- *   2. Safety: Double-free detection & prevention
- *   3. Bidirectional Coalescing: Merges forward with next physical block and
- *      backward into previous physical block in O(1) time
- *   4. Defragmentation: Automatically restores full 128KB heap when all freed
+ * Free a block from kmalloc(). Invalid pointers (outside the heap,
+ * misaligned or with a bad header) and double frees are reported and
+ * ignored. The freed block is merged with a free neighbour on either side,
+ * so freeing everything always restores one 128 KB free block.
  */
 void kfree(void* ptr) {
     if (ptr == NULL) {
         return;
     }
 
-    /* Heap bounds validation */
+    /* Must point inside the heap */
     if ((uint8_t*)ptr < heap_pool || (uint8_t*)ptr >= heap_pool + HEAP_SIZE) {
         serial_puts("[MEM] kfree: pointer outside heap bounds ");
         mem_print_hex((uint32_t)ptr);
@@ -358,7 +316,7 @@ void kfree(void* ptr) {
         return;
     }
 
-    /* 16-byte alignment check */
+    /* kmalloc() only returns 16-byte-aligned pointers */
     if (((uint32_t)ptr & 15) != 0) {
         serial_puts("[MEM] kfree: unaligned pointer ");
         mem_print_hex((uint32_t)ptr);
@@ -390,10 +348,7 @@ void kfree(void* ptr) {
     mem_print_hex((uint32_t)ptr);
     serial_puts("\n");
 
-    /*
-     * Step 1: Forward coalescing
-     * If physical next block is free, merge it into current header.
-     */
+    /* Merge with the next block if it is free: this block absorbs it */
     if (header->next != NULL && header->next->is_free) {
         block_header_t* next_block = header->next;
         free_list_remove(next_block);
@@ -403,14 +358,11 @@ void kfree(void* ptr) {
         if (header->next != NULL) {
             header->next->prev = header;
         }
-        next_block->magic = 0; /* Invalidate merged header */
+        next_block->magic = 0; /* Its header is now inside our payload */
     }
 
-    /*
-     * Step 2 & 3: Backward coalescing
-     * If physical prev block is free, merge current header into prev block.
-     * Otherwise, insert current header into the explicit free list.
-     */
+    /* Merge into the previous block if it is free; otherwise this block
+     * joins the free list on its own. */
     if (header->prev != NULL && header->prev->is_free) {
         block_header_t* prev_block = header->prev;
 
@@ -419,18 +371,14 @@ void kfree(void* ptr) {
         if (header->next != NULL) {
             header->next->prev = prev_block;
         }
-        header->magic = 0; /* Invalidate merged header */
-        /* prev_block is already in free_list, no list insertion needed */
+        header->magic = 0; /* Our header is now inside prev_block's payload */
+        /* prev_block is already in the free list */
     } else {
         free_list_insert(header);
     }
 }
 
-/*
- * ============================================================================
- * Diagnostic / Inspection Utilities & Leak Auditing (Person 2)
- * ============================================================================
- */
+/* ---------- Statistics and leak checking ---------- */
 size_t memory_get_free_stacks(void) {
     size_t count = 0;
     for (int i = 0; i < MAX_STACKS; i++) {
@@ -485,10 +433,12 @@ size_t memory_get_free_blocks(void) {
     return count;
 }
 
+/* Bytes still allocated on the heap (0 means no leaks). */
 int memory_check_leaks(void) {
     return (int)memory_get_allocated_bytes();
 }
 
+/* Print a report; PASS means no heap blocks and no stacks are in use. */
 void memory_verify_no_leaks(void) {
     size_t leaked_bytes = memory_get_allocated_bytes();
     size_t leaked_blocks = memory_get_allocated_blocks();
@@ -522,6 +472,7 @@ void memory_verify_no_leaks(void) {
     serial_puts("[MEM AUDIT] ========================================\n\n");
 }
 
+/* Release a terminated process's stack. */
 void process_cleanup_memory(void* stack_base) {
     if (stack_base != NULL) {
         free_stack(stack_base);
@@ -543,19 +494,16 @@ void memory_dump_stats(void) {
     serial_puts(" bytes)\n");
 }
 
-/*
- * ============================================================================
- * Person 2 Verification & Stress Test Suite
- * ============================================================================
- */
+/* ---------- Self-tests ---------- */
+
+/* Stress test of stacks and heap; prints PASS or FAIL for each test. */
 void memory_run_all_tests(void) {
     serial_puts("\n==================================================\n");
     serial_puts("   kacchiOS Memory Manager - Person 2 Test Suite  \n");
     serial_puts("==================================================\n");
 
-    /*
-     * Test 1: Stack Exhaustion and 40+ Reuse Cycles
-     */
+    /* Test 1: fill all 32 stack slots, check a 33rd allocation fails, free
+     * them all, and repeat 45 times. */
     serial_puts("\n--- Test 1: Stack Allocation 40+ Reuse Cycles ---\n");
     void* stacks[MAX_STACKS];
     int stack_cycles_passed = 1;
@@ -567,7 +515,7 @@ void memory_run_all_tests(void) {
                 stack_cycles_passed = 0;
             }
         }
-        /* Verify pool exhaustion */
+        /* The pool is full now, so this must fail */
         if (alloc_stack() != NULL) {
             stack_cycles_passed = 0;
         }
@@ -581,9 +529,8 @@ void memory_run_all_tests(void) {
         serial_puts("[TEST 1 FAIL] Stack reuse cycle failed.\n");
     }
 
-    /*
-     * Test 2: Heap Variable Allocation and Alternating Free (Hole Reuse)
-     */
+    /* Test 2: allocate 10 blocks, free every second one to leave holes,
+     * fill the holes with new blocks, then free everything. */
     serial_puts("\n--- Test 2: Heap Fragmentation & Hole Reuse ---\n");
     void* ptrs[10];
     size_t sizes[10] = {16, 64, 128, 256, 512, 32, 1024, 48, 80, 160};
@@ -592,12 +539,12 @@ void memory_run_all_tests(void) {
         ptrs[i] = kmalloc(sizes[i]);
     }
 
-    /* Free alternating blocks (odd indices) */
+    /* Free blocks 1, 3, 5, 7, 9 */
     for (int i = 1; i < 10; i += 2) {
         kfree(ptrs[i]);
     }
 
-    /* Reallocate into fragmented holes */
+    /* These small requests should land in the holes */
     void* new_ptrs[5];
     for (int i = 0; i < 5; i++) {
         new_ptrs[i] = kmalloc(24);
@@ -615,17 +562,16 @@ void memory_run_all_tests(void) {
         serial_puts("[TEST 2 FAIL] Heap fragmentation not resolved.\n");
     }
 
-    /*
-     * Test 3: Bidirectional Coalescing (Left, Right, then Middle)
-     */
+    /* Test 3: free the left and right blocks first, then the middle one,
+     * which must merge with both neighbours. */
     serial_puts("\n--- Test 3: Bidirectional Coalescing ---\n");
     void* b1 = kmalloc(128);
     void* b2 = kmalloc(128);
     void* b3 = kmalloc(128);
 
-    kfree(b1); /* Left free */
-    kfree(b3); /* Right free */
-    kfree(b2); /* Middle free - must trigger bidirectional merge */
+    kfree(b1); /* Left */
+    kfree(b3); /* Right */
+    kfree(b2); /* Middle: merges with both sides */
 
     if (memory_get_free_blocks() == 1) {
         serial_puts("[TEST 3 PASS] Bidirectional coalescing merged all 3 blocks into 1.\n");
@@ -633,21 +579,17 @@ void memory_run_all_tests(void) {
         serial_puts("[TEST 3 FAIL] Bidirectional coalescing failed.\n");
     }
 
-    /*
-     * Test 4: Safety Guards & Error Handling
-     */
+    /* Test 4: bad frees must be reported and ignored, not crash */
     serial_puts("\n--- Test 4: Safety Guards (Double Free, NULL, Out of Bounds) ---\n");
-    kfree(NULL); /* Should do nothing without crashing */
+    kfree(NULL); /* Silently ignored */
 
     void* guard_ptr = kmalloc(64);
     kfree(guard_ptr);
-    kfree(guard_ptr); /* Double free - must be caught and ignored */
+    kfree(guard_ptr); /* Double free */
 
-    kfree((void*)0x1000); /* Out of bounds pointer */
+    kfree((void*)0x1000); /* Pointer outside the heap */
 
-    /*
-     * Test 5: Leak Check & Final Verification
-     */
+    /* Test 5: everything has been freed, so the leak check must pass */
     serial_puts("\n--- Test 5: Final Memory Leak Audit ---\n");
     memory_verify_no_leaks();
 

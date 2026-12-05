@@ -1,4 +1,7 @@
-/* tests.c - programs you can spawn, plus the canned demos */
+/* tests.c - Programs the shell can spawn, and the automatic demos
+ *
+ * Also holds the shared print helpers (caption, print_hex, print_dec).
+ */
 #include "types.h"
 #include "serial.h"
 #include "vga.h"
@@ -9,7 +12,11 @@
 #include "ipc.h"
 #include "tests.h"
 
-void start_ipc_test(void);   /* from ipc_test.c */
+void start_ipc_test(void);   /* Defined in ipc_test.c */
+
+/* ---------- Print helpers ---------- */
+
+/* Print a yellow ">>> text <<<" heading. */
 
 void caption(const char* text)
 {
@@ -52,7 +59,8 @@ void print_dec(unsigned int n)
     }
 }
 
-/* scheduling ON, hand the CPU over, come back when nothing is runnable */
+/* Turn scheduling on and give up the CPU. The shell (idle process) only
+ * runs again once nothing else is READY, then scheduling is turned off. */
 void run_until_done(void)
 {
     scheduler_set_running(1);
@@ -60,18 +68,18 @@ void run_until_done(void)
     scheduler_set_running(0);
 }
 
-/* ================= PROGRAMS (the "loader" catalog) ================= */
+/* ---------- Programs (what "spawn" can start) ---------- */
 
-#define WORK_PER_LETTER 3000000   /* tune: one quantum should print ~2-3 letters */
+#define WORK_PER_LETTER 3000000   /* Loop count per letter; tuned so one quantum prints 2-3 letters */
 
-/* every process prints its own letter: pid 1 = A, pid 2 = B, ... */
+/* Each process prints its own letter: pid 1 = A, pid 2 = B, ..., wrapping after Z. */
 static char my_tag(void)
 {
     PCB* me = get_current_process();
     return (char)('A' + ((me->pid - 1) % 26));
 }
 
-/* worker: prints its letter 15 times, then exits */
+/* worker: CPU-bound; prints its letter 15 times, then exits. */
 static void prog_worker(void)
 {
     char tag = my_tag();
@@ -87,7 +95,7 @@ static void prog_worker(void)
     }
 }
 
-/* hog: busy for 200 ticks, prints its letter every 5 ticks */
+/* hog: stays busy for 200 ticks, printing its letter every 5 ticks. */
 static void prog_hog(void)
 {
     char tag = my_tag();
@@ -102,7 +110,7 @@ static void prog_hog(void)
     }
 }
 
-/* short: one line, then exits by returning */
+/* short: prints one line and exits by returning. */
 static void prog_short(void)
 {
     serial_puts("\n[pid ");
@@ -115,7 +123,8 @@ static int is_quit(const char* t)
     return t[0] == 'q' && t[1] == 'u' && t[2] == 'i' && t[3] == 't' && t[4] == '\0';
 }
 
-/* receiver: BLOCKED until a message arrives; the message "quit" ends it */
+/* receiver: waits (BLOCKED) for messages and prints each one; the
+ * message "quit" ends it. */
 static void prog_receiver(void)
 {
     Message m;
@@ -135,6 +144,7 @@ static void prog_receiver(void)
     }
 }
 
+/* One entry in the program list */
 typedef struct {
     const char* name;
     void (*entry)(void);
@@ -165,7 +175,7 @@ void print_programs(void)
     for (int i = 0; i < NUM_PROGRAMS; i++) {
         serial_puts("  ");
         serial_puts(programs[i].name);
-        for (int s = 0; programs[i].name[s] != '\0'; s++) { }
+        for (int s = 0; programs[i].name[s] != '\0'; s++) { }   /* Has no effect */
         serial_puts("  ");
         serial_puts(programs[i].info);
         serial_puts("\n");
@@ -173,6 +183,7 @@ void print_programs(void)
     serial_puts("usage: spawn PROGRAM [PRIORITY 1-9]\n");
 }
 
+/* Create a process running the named program. Returns 1 on success. */
 int spawn_program(const char* name, int priority)
 {
     for (int i = 0; i < NUM_PROGRAMS; i++) {
@@ -202,7 +213,9 @@ int spawn_program(const char* name, int priority)
     return 0;
 }
 
-/* ================= CANNED DEMOS ================= */
+/* ---------- Demos ---------- */
+
+/* "memtest": check stack slot reuse, heap hole reuse and coalescing. */
 
 void demo_memory(void)
 {
@@ -228,7 +241,7 @@ void demo_memory(void)
     serial_puts("\n");
 
     kfree(b);
-    void* d = kmalloc(100);              /* should fit in b's hole */
+    void* d = kmalloc(100);              /* Should fit in the hole b left */
     serial_puts("d="); print_hex((unsigned int)d);
     if (d == b) serial_puts("  PASS (hole reused)\n");
     else        serial_puts("  CHECK (not reused)\n");
@@ -236,7 +249,7 @@ void demo_memory(void)
     kfree(a);
     kfree(c);
     kfree(d);
-    void* e = kmalloc(200);              /* needs coalescing to fit at a */
+    void* e = kmalloc(200);              /* Only fits at a's address if a, d and c were merged */
     serial_puts("e="); print_hex((unsigned int)e);
     if (e == a) serial_puts("  PASS (coalesced)\n");
     else        serial_puts("  CHECK\n");
@@ -245,6 +258,7 @@ void demo_memory(void)
     memory_dump_stats();
 }
 
+/* "run": schedule every READY process until all are done. */
 void demo_run(void)
 {
     caption("SCHEDULER: round robin, context switch every quantum");
@@ -257,12 +271,15 @@ void demo_run(void)
     caption("back in the shell (try ps)");
 }
 
-/* ---------- aging demo (HI vs LO, aging OFF then ON) ---------- */
-static unsigned int phase_start;
-static int phase_aging;
+/* "demo aging": a high-priority HI process competes with a low-priority
+ * LO process, first with aging off (LO starves until HI ends), then with
+ * aging on (LO gets boosted and runs much sooner). */
+static unsigned int phase_start;   /* Tick when the current phase began */
+static int phase_aging;            /* 1 if aging is on in this phase */
 
 static void start_phase(int aging_on);
 
+/* HI: busy until 200 ticks after the phase started, printing H every 5 ticks. */
 static void hi_proc(void)
 {
     unsigned int last = timer_ticks();
@@ -274,6 +291,8 @@ static void hi_proc(void)
     }
 }
 
+/* LO: reports the tick it first got the CPU, prints 5 letters, then starts
+ * the aging-on phase (or ends the demo if that phase is done). */
 static void lo_proc(void)
 {
     int first = 1;
@@ -318,6 +337,7 @@ static void start_phase(int aging_on)
     process_create(lo_proc, "LO", 1);
 }
 
+/* Run both phases, then leave aging on (the default). */
 void demo_aging(void)
 {
     start_phase(0);
@@ -325,13 +345,16 @@ void demo_aging(void)
     scheduler_set_aging(1);
 }
 
+/* "demo ipc": see ipc_test.c. */
 void demo_ipc(void)
 {
     start_ipc_test();
     run_until_done();
 }
 
-/* everything in order (the "test" command) */
+/* ---------- "test": run every demo in order ---------- */
+
+/* Three workers and one short process. */
 static void spawn_batch(void)
 {
     spawn_program("worker", DEFAULT_PRIORITY);
@@ -340,6 +363,7 @@ static void spawn_batch(void)
     spawn_program("short", DEFAULT_PRIORITY);
 }
 
+/* Memory, process creation and round robin, quantum 1, aging, then IPC. */
 void demo_all(void)
 {
     demo_memory();

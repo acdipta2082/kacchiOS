@@ -1,9 +1,14 @@
+/* vga.c - 80x25 VGA text-mode console
+ *
+ * Row 0 holds a fixed title bar. Text is written from row 1 downwards,
+ * and when the screen is full everything below the title bar scrolls up.
+ */
 #include "vga.h"
 
-#define VGA_MEM ((volatile unsigned short*)0xB8000)
+#define VGA_MEM ((volatile unsigned short*)0xB8000)   /* Text-mode framebuffer */
 #define COLS 80
 #define ROWS 25
-#define HEADER_COLOR 0x1F      /* white on blue */
+#define HEADER_COLOR 0x1F      /* White on blue */
 
 static int row = 1;
 static int col = 0;
@@ -15,6 +20,7 @@ static inline void v_outb(unsigned short port, unsigned char val)
     __asm__ volatile("outb %0, %1" : : "a"(val), "Nd"(port));
 }
 
+/* Move the blinking hardware cursor to (row, col) via the CRT controller. */
 static void update_cursor(void)
 {
     unsigned short pos = (unsigned short)(row * COLS + col);
@@ -24,6 +30,7 @@ static void update_cursor(void)
     v_outb(0x3D5, (pos >> 8) & 0xFF);
 }
 
+/* Each cell is 2 bytes: the character in the low byte, its colour in the high byte. */
 static void put_cell(int r, int c, char ch, unsigned char attr)
 {
     VGA_MEM[r * COLS + c] = (unsigned short)((attr << 8) | (unsigned char)ch);
@@ -40,6 +47,7 @@ static void draw_header(void)
     }
 }
 
+/* Shift rows 2..24 up by one (row 0, the header, stays) and blank the last row. */
 static void scroll(void)
 {
     for (int r = 2; r < ROWS; r++) {
@@ -84,7 +92,8 @@ void vga_putc(char ch)
         vga_init();
     }
 
-    /* timer ISR also prints, so keep this section interrupt-free */
+    /* The timer interrupt can print too (scheduler messages), so update the
+     * cursor position with interrupts disabled. */
     __asm__ volatile("pushfl; popl %0; cli" : "=r"(flags) : : "memory");
 
     if (ch == '\n') {
@@ -100,14 +109,14 @@ void vga_putc(char ch)
         }
     }
     else if (ch == '\t') {
-        col = (col + 4) & ~3;
+        col = (col + 4) & ~3;    /* Next multiple of 4 */
     }
     else {
         put_cell(row, col, ch, color);
         col++;
     }
 
-    if (col >= COLS) {
+    if (col >= COLS) {           /* Wrap long lines */
         col = 0;
         row++;
     }
@@ -117,5 +126,6 @@ void vga_putc(char ch)
     }
     update_cursor();
 
+    /* Restore the previous interrupt flag */
     __asm__ volatile("pushl %0; popfl" : : "r"(flags) : "memory", "cc");
 }

@@ -1,7 +1,9 @@
+/* ipc.c - Mailbox-based message passing (see ipc.h) */
 #include "ipc.h"
 #include "process.h"
 #include "scheduler.h"
 
+/* Copy at most MSG_LEN - 1 characters and always terminate the string. */
 static void copy_text(char* dst, const char* src)
 {
     int i = 0;
@@ -33,19 +35,19 @@ int ipc_send(int32_t to_pid, const char* text)
     Mailbox* m = &to->mailbox;
     if (m->count >= MAILBOX_SIZE) {
         irq_restore(flags);
-        return 0;                          /* mailbox full */
+        return 0;                          /* Mailbox full: the message is rejected */
     }
 
-    /* put the message at the tail */
+    /* Append the message at the tail of the ring buffer */
     Message* slot = &m->msgs[m->tail];
     slot->sender = (me != NULL) ? me->pid : -1;
     copy_text(slot->text, text);
     m->tail = (m->tail + 1) % MAILBOX_SIZE;
     m->count++;
 
-    /* wake the receiver if it was waiting */
+    /* Wake the receiver if it is waiting for a message */
     if (to->state == BLOCKED) {
-        scheduler_add(to);                 /* sets it READY and queues it */
+        scheduler_add(to);                 /* Marks it READY and puts it in the ready queue */
     }
 
     irq_restore(flags);
@@ -61,13 +63,14 @@ int ipc_receive(Message* out)
 
     unsigned int flags = irq_save();
 
-    /* nothing to read: block until ipc_send wakes us */
+    /* Mailbox empty: sleep until ipc_send() wakes us. A loop rather than an
+     * if, so we check again after waking. */
     while (me->mailbox.count == 0) {
         set_state(me, BLOCKED);
-        scheduler_yield();                 /* comes back here after being woken */
+        scheduler_yield();                 /* Execution resumes here once woken */
     }
 
-    /* take the message at the head */
+    /* Remove the oldest message from the head of the ring buffer */
     Message* slot = &me->mailbox.msgs[me->mailbox.head];
     out->sender = slot->sender;
     copy_text(out->text, slot->text);

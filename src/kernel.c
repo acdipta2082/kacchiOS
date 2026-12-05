@@ -1,4 +1,9 @@
-/* kernel.c - kacchiOS: VGA console, shell, null process */
+/* kernel.c - Kernel entry point and the interactive shell
+ *
+ * kmain() initialises every subsystem, then runs the shell loop. The shell
+ * itself is the null (idle) process, pid 0: it runs whenever no other
+ * process is READY.
+ */
 #include "types.h"
 #include "serial.h"
 #include "vga.h"
@@ -11,17 +16,21 @@
 #include "tests.h"
 
 #define MAX_INPUT 128
-#define MAX_BLOCKS 16
+#define MAX_BLOCKS 16          /* Heap blocks the user can hold with malloc */
 
-/* null process (idle) */
+/* PCB of the null process (the shell). Fields in order: pid 0, CURRENT,
+ * stack_ptr (filled in on the first switch), no entry, no stack_base
+ * (it uses the boot stack), default priorities, wait_ticks 0, name. */
 static PCB null_pcb = { 0, CURRENT, 0, NULL, NULL,
                         DEFAULT_PRIORITY, DEFAULT_PRIORITY, 0, "null" };
 
-/* heap blocks the user allocated with malloc */
+/* Heap blocks allocated with "malloc", indexed by the ID shown to the user */
 static void* blocks[MAX_BLOCKS];
 static unsigned int block_size[MAX_BLOCKS];
 
-/* ---------- tiny string helpers ---------- */
+/* ---------- String helpers ---------- */
+
+/* 1 if the two strings are equal. */
 static int same(const char* a, const char* b)
 {
     while (*a != '\0' && *a == *b) {
@@ -31,6 +40,7 @@ static int same(const char* a, const char* b)
     return *a == *b;
 }
 
+/* 1 if s begins with prefix. */
 static int starts_with(const char* s, const char* prefix)
 {
     while (*prefix != '\0') {
@@ -48,6 +58,7 @@ static int is_digit(char c)
     return c >= '0' && c <= '9';
 }
 
+/* Parse leading decimal digits (no sign); stops at the first non-digit. */
 static int to_number(const char* s)
 {
     int n = 0;
@@ -66,7 +77,9 @@ static const char* skip_spaces(const char* s)
     return s;
 }
 
-/* ---------- boot log ---------- */
+/* ---------- Boot messages ---------- */
+
+/* Print "[  OK  ] msg" with OK in green. */
 static void boot_ok(const char* msg)
 {
     serial_puts("[");
@@ -78,7 +91,7 @@ static void boot_ok(const char* msg)
     serial_puts("\n");
 }
 
-/* ---------- help ---------- */
+/* ---------- Help ---------- */
 static void heading(const char* h)
 {
     vga_set_color(VGA_CYAN);
@@ -113,7 +126,10 @@ static void print_help(void)
     serial_puts("  clear           clear the screen\n\n");
 }
 
-/* ---------- memory view ---------- */
+/* ---------- "mem" command ---------- */
+
+/* Draw a 32-character usage bar, e.g. [###.............]. Any non-zero
+ * usage shows at least one '#'. */
 static void bar(unsigned int used, unsigned int total)
 {
     int width = 32;
@@ -133,6 +149,7 @@ static void bar(unsigned int used, unsigned int total)
     serial_puts("] ");
 }
 
+/* Show stack and heap usage, stack owners and the user's heap blocks. */
 static void show_memory(void)
 {
     unsigned int free_stacks = (unsigned int)memory_get_free_stacks();
@@ -181,7 +198,9 @@ static void show_memory(void)
     }
 }
 
-/* ---------- commands with arguments ---------- */
+/* ---------- Commands that take arguments ---------- */
+
+/* malloc N: allocate N bytes and remember the block under a free ID. */
 static void cmd_malloc(const char* args)
 {
     unsigned int size = (unsigned int)to_number(skip_spaces(args));
@@ -217,6 +236,7 @@ static void cmd_malloc(const char* args)
     vga_set_color(VGA_WHITE);
 }
 
+/* free ID: release a block allocated with "malloc". */
 static void cmd_free(const char* args)
 {
     const char* p = skip_spaces(args);
@@ -231,6 +251,7 @@ static void cmd_free(const char* args)
     block_size[id] = 0;
 }
 
+/* spawn PROGRAM [PRIORITY]: create a process from the program list. */
 static void cmd_spawn(const char* args)
 {
     char name[16];
@@ -252,6 +273,7 @@ static void cmd_spawn(const char* args)
     spawn_program(name, prio);
 }
 
+/* send PID TEXT: send a message from the shell (pid 0) to a process. */
 static void cmd_send(const char* args)
 {
     const char* p = skip_spaces(args);
@@ -277,6 +299,8 @@ static void cmd_send(const char* args)
         vga_set_color(VGA_WHITE);
     }
 }
+
+/* ---------- Command dispatch ---------- */
 
 static void run_command(const char* cmd)
 {
@@ -356,18 +380,20 @@ static void run_command(const char* cmd)
     else if (same(cmd, "test")) {
         demo_all();
     }
+    /* Unreachable: "aging off" is already handled above */
         else if (same(cmd, "aging off")) {
         scheduler_set_aging(0);
         serial_puts("aging OFF: priorities never change while waiting\n");
     }
-    else if (same(cmd, "trace on")) {                    
+    else if (same(cmd, "trace on")) {
         process_set_trace(1);
         serial_puts("trace ON: every state change is printed\n");
     }
-    else if (same(cmd, "trace off")) {                   
+    else if (same(cmd, "trace off")) {
         process_set_trace(0);
         serial_puts("trace OFF\n");
     }
+    /* Unreachable: "send" is already handled above */
     else if (starts_with(cmd, "send ")) {
         cmd_send(cmd + 5);
     }
@@ -378,6 +404,9 @@ static void run_command(const char* cmd)
     }
 }
 
+/* ---------- Entry point ---------- */
+
+/* Called from boot.S. Initialises the system and never returns. */
 void kmain(void) {
     char input[MAX_INPUT];
     int pos = 0;
@@ -397,8 +426,8 @@ void kmain(void) {
     boot_ok("process manager: 32-slot process table");
     boot_ok("scheduler: round robin, quantum 3 ticks, aging on");
 
-    /* Timer always runs and counts ticks. Scheduling stays OFF until
-     * the user types run (scheduler_set_running). */
+    /* The timer always runs and counts ticks, but scheduling stays off
+     * until the user types "run" (see scheduler_set_running). */
     timer_init(100);
     scheduler_set_running(0);
     boot_ok("timer: 100 Hz");
@@ -419,7 +448,7 @@ void kmain(void) {
     serial_puts("  Type 'help' to see the available commands.\n\n");
     vga_set_color(VGA_WHITE);
 
-    /* Main loop - the "null process" */
+    /* Shell loop: this is the null process */
     while (1) {
         vga_set_color(VGA_GREEN);
         serial_puts("kacchios:~$ ");
@@ -429,22 +458,25 @@ void kmain(void) {
         while (1) {
             char c = console_getc();
 
+            /* Enter: finish the line */
             if (c == '\r' || c == '\n') {
                 input[pos] = '\0';
                 serial_puts("\n");
                 break;
             }
+            /* Backspace or Delete: erase the last character on screen too */
             else if ((c == '\b' || c == 0x7F) && pos > 0) {
                 pos--;
                 serial_puts("\b \b");
             }
+            /* Printable character: store and echo it */
             else if (c >= 32 && c < 127 && pos < MAX_INPUT - 1) {
                 input[pos++] = c;
                 serial_putc(c);
             }
         }
 
-        while (pos > 0 && input[pos - 1] == ' ') {   /* ignore trailing spaces */
+        while (pos > 0 && input[pos - 1] == ' ') {   /* Ignore trailing spaces */
             pos--;
         }
         input[pos] = '\0';
