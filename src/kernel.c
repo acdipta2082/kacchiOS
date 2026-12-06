@@ -1,7 +1,4 @@
-/* kernel.c - Kernel startup and the shell
- *
- * The shell is the null process (pid 0). It runs when nothing else is READY.
- */
+/* kernel.c - Kernel startup and the shell */
 #include "types.h"
 #include "serial.h"
 #include "vga.h"
@@ -14,17 +11,14 @@
 #include "tests.h"
 
 #define MAX_INPUT 128
-#define MAX_BLOCKS 16          /* Max blocks for the malloc command */
+#define MAX_BLOCKS 16
 
-/* Null process (the shell). It uses the boot stack. */
+/* The shell's own process (pid 0) */
 static PCB null_pcb = { 0, CURRENT, 0, NULL, NULL,
                         DEFAULT_PRIORITY, DEFAULT_PRIORITY, 0, "null" };
 
-/* Blocks from the malloc command */
 static void* blocks[MAX_BLOCKS];
 static unsigned int block_size[MAX_BLOCKS];
-
-/* ---------- String helpers ---------- */
 
 static int same(const char* a, const char* b)
 {
@@ -52,7 +46,6 @@ static int is_digit(char c)
     return c >= '0' && c <= '9';
 }
 
-/* String to number (digits only) */
 static int to_number(const char* s)
 {
     int n = 0;
@@ -71,9 +64,6 @@ static const char* skip_spaces(const char* s)
     return s;
 }
 
-/* ---------- Boot ---------- */
-
-/* Print "[  OK  ] msg" */
 static void boot_ok(const char* msg)
 {
     serial_puts("[");
@@ -85,7 +75,6 @@ static void boot_ok(const char* msg)
     serial_puts("\n");
 }
 
-/* ---------- Help ---------- */
 static void heading(const char* h)
 {
     vga_set_color(VGA_CYAN);
@@ -120,9 +109,6 @@ static void print_help(void)
     serial_puts("  clear           clear the screen\n\n");
 }
 
-/* ---------- "mem" ---------- */
-
-/* Draw a usage bar like [###......] */
 static void bar(unsigned int used, unsigned int total)
 {
     int width = 32;
@@ -142,7 +128,6 @@ static void bar(unsigned int used, unsigned int total)
     serial_puts("] ");
 }
 
-/* The "mem" command */
 static void show_memory(void)
 {
     unsigned int free_stacks = (unsigned int)memory_get_free_stacks();
@@ -191,9 +176,6 @@ static void show_memory(void)
     }
 }
 
-/* ---------- Commands ---------- */
-
-/* malloc N */
 static void cmd_malloc(const char* args)
 {
     unsigned int size = (unsigned int)to_number(skip_spaces(args));
@@ -229,7 +211,6 @@ static void cmd_malloc(const char* args)
     vga_set_color(VGA_WHITE);
 }
 
-/* free ID */
 static void cmd_free(const char* args)
 {
     const char* p = skip_spaces(args);
@@ -244,7 +225,6 @@ static void cmd_free(const char* args)
     block_size[id] = 0;
 }
 
-/* spawn PROGRAM [PRIORITY] */
 static void cmd_spawn(const char* args)
 {
     char name[16];
@@ -266,7 +246,6 @@ static void cmd_spawn(const char* args)
     spawn_program(name, prio);
 }
 
-/* send PID TEXT */
 static void cmd_send(const char* args)
 {
     const char* p = skip_spaces(args);
@@ -292,8 +271,6 @@ static void cmd_send(const char* args)
         vga_set_color(VGA_WHITE);
     }
 }
-
-/* ---------- Run a command ---------- */
 
 static void run_command(const char* cmd)
 {
@@ -397,9 +374,6 @@ static void run_command(const char* cmd)
     }
 }
 
-/* ---------- Start ---------- */
-
-/* Called from boot.S */
 void kmain(void) {
     char input[MAX_INPUT];
     int pos = 0;
@@ -440,7 +414,6 @@ void kmain(void) {
     serial_puts("  Type 'help' to see the available commands.\n\n");
     vga_set_color(VGA_WHITE);
 
-    /* Shell loop */
     while (1) {
         vga_set_color(VGA_GREEN);
         serial_puts("kacchios:~$ ");
@@ -450,25 +423,22 @@ void kmain(void) {
         while (1) {
             char c = console_getc();
 
-            /* Enter */
             if (c == '\r' || c == '\n') {
                 input[pos] = '\0';
                 serial_puts("\n");
                 break;
             }
-            /* Backspace */
             else if ((c == '\b' || c == 0x7F) && pos > 0) {
                 pos--;
                 serial_puts("\b \b");
             }
-            /* Normal character */
             else if (c >= 32 && c < 127 && pos < MAX_INPUT - 1) {
                 input[pos++] = c;
                 serial_putc(c);
             }
         }
 
-        while (pos > 0 && input[pos - 1] == ' ') {   /* Remove trailing spaces */
+        while (pos > 0 && input[pos - 1] == ' ') {
             pos--;
         }
         input[pos] = '\0';

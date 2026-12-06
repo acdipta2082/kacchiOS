@@ -1,4 +1,4 @@
-/* ipc_test.c - "demo ipc": tests IPC and the BLOCKED state */
+/* ipc_test.c - "demo ipc": tests messages and BLOCKED */
 #include "types.h"
 #include "serial.h"
 #include "process.h"
@@ -28,21 +28,19 @@ static void print_dec(unsigned int n)
     }
 }
 
-/* Wait n timer ticks */
 static void wait_ticks(unsigned int n)
 {
     unsigned int start = timer_ticks();
     while (timer_ticks() - start < n) { }
 }
 
-/* Receives and prints 3 messages */
 static void receiver(void)
 {
     Message m;
 
     for (int i = 0; i < 3; i++) {
         serial_puts("[IPC] receiver waiting...\n");
-        ipc_receive(&m);                    /* Blocks here */
+        ipc_receive(&m);
         serial_puts("[IPC] receiver got from pid ");
         print_dec(m.sender);
         serial_puts(": ");
@@ -52,7 +50,6 @@ static void receiver(void)
     serial_puts("[IPC] receiver done\n");
 }
 
-/* Never reads its mailbox, so it fills up */
 static void lazy(void)
 {
     wait_ticks(200);
@@ -60,10 +57,9 @@ static void lazy(void)
 
 static void sender(void)
 {
-    /* Let the receiver block */
     wait_ticks(50);
     serial_puts("\n[IPC] states while receiver waits:\n");
-    print_process_table();                  /* Receiver shows BLOCKED */
+    print_process_table();
 
     ipc_send(receiver_pid, "hello");
     wait_ticks(20);
@@ -87,7 +83,6 @@ static void sender(void)
         }
     }
 
-    /* Clean up and check for leaks */
     wait_ticks(250);
     process_reap();
     serial_puts("\n[IPC] test finished\n");
@@ -95,7 +90,6 @@ static void sender(void)
     memory_dump_stats();
 }
 
-/* Create the receiver and sender */
 void start_ipc_test(void)
 {
     serial_puts("\n[IPC] ===== IPC + BLOCKED state test =====\n");

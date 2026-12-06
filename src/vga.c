@@ -1,10 +1,10 @@
-/* vga.c - Text screen (80x25). Row 0 is a title bar. */
+/* vga.c - Text screen (80x25), row 0 is the title bar */
 #include "vga.h"
 
 #define VGA_MEM ((volatile unsigned short*)0xB8000)   /* Screen memory */
 #define COLS 80
 #define ROWS 25
-#define HEADER_COLOR 0x1F      /* White on blue */
+#define HEADER_COLOR 0x1F
 
 static int row = 1;
 static int col = 0;
@@ -16,7 +16,6 @@ static inline void v_outb(unsigned short port, unsigned char val)
     __asm__ volatile("outb %0, %1" : : "a"(val), "Nd"(port));
 }
 
-/* Move the cursor */
 static void update_cursor(void)
 {
     unsigned short pos = (unsigned short)(row * COLS + col);
@@ -26,7 +25,6 @@ static void update_cursor(void)
     v_outb(0x3D5, (pos >> 8) & 0xFF);
 }
 
-/* Write one character with a colour */
 static void put_cell(int r, int c, char ch, unsigned char attr)
 {
     VGA_MEM[r * COLS + c] = (unsigned short)((attr << 8) | (unsigned char)ch);
@@ -104,14 +102,14 @@ void vga_putc(char ch)
         }
     }
     else if (ch == '\t') {
-        col = (col + 4) & ~3;    /* Tab = 4 spaces */
+        col = (col + 4) & ~3;
     }
     else {
         put_cell(row, col, ch, color);
         col++;
     }
 
-    if (col >= COLS) {           /* Wrap */
+    if (col >= COLS) {
         col = 0;
         row++;
     }
@@ -121,6 +119,5 @@ void vga_putc(char ch)
     }
     update_cursor();
 
-    /* Restore interrupts */
     __asm__ volatile("pushl %0; popfl" : : "r"(flags) : "memory", "cc");
 }

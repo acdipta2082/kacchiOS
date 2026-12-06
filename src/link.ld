@@ -6,7 +6,7 @@ SECTIONS {
     . = 1M;
 
     .text : {
-        *(.multiboot)    /* Must be first */
+        *(.multiboot)    /* Multiboot header must be first */
         *(.text*)
         *(.rodata*)
     }
@@ -22,7 +22,6 @@ SECTIONS {
         __bss_end = .;
     }
 
-    /* End of the kernel */
     . = ALIGN(4096);
     __kernel_end = .;
 }

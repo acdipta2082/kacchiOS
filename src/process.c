@@ -6,7 +6,7 @@
 
 #define PRINT(s) serial_puts(s)
 static void print_number(int32_t n);
-static int trace_on = 0;     /* 1 = print state changes */
+static int trace_on = 0;
 
 void process_set_trace(int on)
 {
@@ -14,13 +14,10 @@ void process_set_trace(int on)
 }
 
 static PCB process_table[MAX_PROCESSES];
-static PCB* current_process = NULL;   /* Running process */
+static PCB* current_process = NULL;
 static int32_t next_pid = 1;
 static int process_table_initialized = 0;
 
-/* ---------- Helpers ---------- */
-
-/* Copy a name (cut if too long) */
 static void copy_name(char* dst, const char* src)
 {
     int i = 0;
@@ -31,7 +28,6 @@ static void copy_name(char* dst, const char* src)
     dst[i] = '\0';
 }
 
-/* Empty a table slot */
 static void clear_slot(PCB* p)
 {
     p->pid = -1;
@@ -58,7 +54,6 @@ static void process_table_init(void)
     process_table_initialized = 1;
 }
 
-/* ---------- Current process ---------- */
 PCB* get_current_process(void)
 {
     return current_process;
@@ -69,7 +64,6 @@ void set_current_process(PCB* p)
     current_process = p;
 }
 
-/* Change state (printed when trace is on) */
 void set_state(PCB* p, int32_t state)
 {
     if (p == NULL) {
@@ -88,9 +82,6 @@ void set_state(PCB* p, int32_t state)
     p->state = state;
 }
 
-/* ---------- Lookup ---------- */
-
-/* Find a process by PID */
 PCB* get_process_by_pid(int32_t pid)
 {
     process_table_init();
@@ -152,7 +143,6 @@ static void print_number(int32_t n)
     }
 }
 
-/* Print s padded to width */
 static void pad(const char* s, int width)
 {
     int len = 0;
@@ -185,8 +175,6 @@ void print_process_table(void)
     }
 }
 
-/* ---------- Process creation ---------- */
-
 /* Every new process starts here */
 static void process_trampoline(void)
 {
@@ -201,7 +189,7 @@ static void process_trampoline(void)
     }
 
     cur->entry();
-    process_exit();   /* Done */
+    process_exit();
 }
 
 /* Create a READY process. Returns NULL on failure. */
@@ -239,12 +227,12 @@ PCB* process_create(void (*entry)(void), const char* name, int32_t priority)
         return NULL;
     }
 
-    /* 3. Build the first stack frame for context_switch */
+    /* 3. Fake first stack frame: registers, trampoline, exit */
     uint32_t* sp = (uint32_t*)((uint8_t*)stack + STACK_SIZE);
-    *--sp = (uint32_t)process_exit;        /* Return address */
-    *--sp = (uint32_t)process_trampoline;  /* First code to run */
+    *--sp = (uint32_t)process_exit;
+    *--sp = (uint32_t)process_trampoline;
     for (int i = 0; i < 8; i++) {
-        *--sp = 0;                         /* Registers for popal */
+        *--sp = 0;
     }
 
     /* 4. Fill in the PCB */
@@ -270,9 +258,7 @@ PCB* process_create(void (*entry)(void), const char* name, int32_t priority)
     return p;
 }
 
-/* ---------- Termination ---------- */
-
-/* End the current process. Its stack is freed later by reap. */
+/* End the current process. Reap frees its stack later. */
 void process_exit(void)
 {
     PCB* cur = get_current_process();
@@ -283,7 +269,6 @@ void process_exit(void)
 
     scheduler_yield();
 
-    /* Never reached */
     for (;;) {
         __asm__ volatile ("hlt");
     }
@@ -297,15 +282,13 @@ int process_terminate(int32_t pid)
         return 0;
     }
     if (p == get_current_process()) {
-        process_exit();      /* Killing itself */
+        process_exit();
     }
-    set_state(p, TERMINATED);  /* Freed later by reap */
+    set_state(p, TERMINATED);
     return 1;
 }
 
-/* ---------- Cleanup ---------- */
-
-/* Free the stacks and slots of TERMINATED processes */
+/* Free the stacks of TERMINATED processes */
 void process_reap(void)
 {
     process_table_init();
@@ -339,7 +322,6 @@ static void print_hex_p(unsigned int n)
     }
 }
 
-/* Show which process owns which stack */
 void print_process_memory(void)
 {
     process_table_init();

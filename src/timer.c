@@ -1,18 +1,16 @@
-/* timer.c - Timer interrupt. Each tick calls scheduler_tick(). */
+/* timer.c - Timer interrupt; each tick calls the scheduler */
 #include "timer.h"
 #include "scheduler.h"
 
-/* IDT entry */
 struct idt_entry
 {
-	unsigned short base_lo;    /* Handler address (low) */
-	unsigned short sel;        /* Code segment */
+	unsigned short base_lo;
+	unsigned short sel;
 	unsigned char zero;
-	unsigned char flags;       /* Type */
-	unsigned short base_hi;    /* Handler address (high) */
+	unsigned char flags;
+	unsigned short base_hi;
 } __attribute__((packed));
 
-/* For lidt */
 struct idt_ptr
 {
 	unsigned short limit;
@@ -56,7 +54,7 @@ unsigned int timer_ticks(void)
 void timer_init(int hz)
 {
 	unsigned short cs;
-	__asm__ volatile("movw %%cs, %0" : "=r"(cs));   /* Current code segment */
+	__asm__ volatile("movw %%cs, %0" : "=r"(cs));
 
 	for (int i = 0; i < 256; i++)
 	{
@@ -71,14 +69,14 @@ void timer_init(int hz)
 	idt[32].base_lo = addr & 0xFFFF;
 	idt[32].sel = cs;
 	idt[32].zero = 0;
-	idt[32].flags = 0x8E;                  /* Interrupt gate */
+	idt[32].flags = 0x8E;
 	idt[32].base_hi = (addr >> 16) & 0xFFFF;
 
 	idtp.limit = sizeof(idt) - 1;
 	idtp.base = (unsigned int)idt;
 	__asm__ volatile("lidt %0" : : "m"(idtp));
 
-	/* Set up the PIC: IRQ0 -> vector 32, only the timer on */
+	/* Send only the timer interrupt (IRQ0) to vector 32 */
 	t_outb(0x20, 0x11); t_outb(0xA0, 0x11);
 	t_outb(0x21, 0x20); t_outb(0xA1, 0x28);
 	t_outb(0x21, 0x04); t_outb(0xA1, 0x02);

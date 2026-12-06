@@ -1,32 +1,25 @@
-/* memory.c - Memory manager
- *
- * Stacks: 32 slots of 4 KB.
- * Heap: 128 KB, split into blocks. Each block has a header.
- * Free blocks are kept in a free list, and free neighbours are merged.
- */
+/* memory.c - Memory manager: 32 stacks of 4 KB and a 128 KB heap */
 
 #include "memory.h"
 #include "serial.h"
 
-/* Remove the macro so we can define the function */
+/* Remove the macro from memory.h */
 #undef alloc_stack
 
-/* Marks a valid block header ("KACH") */
 #define BLOCK_MAGIC 0x4B414348
 
-/* Heap block header (32 bytes, keeps data 16-byte aligned) */
+/* Header in front of every heap block (32 bytes) */
 typedef struct block_header {
-    size_t size;                    /* Data size in bytes */
-    uint32_t is_free;               /* 1 = free, 0 = used */
-    struct block_header* next;      /* Next block in memory */
-    struct block_header* prev;      /* Previous block in memory */
-    struct block_header* free_next; /* Next free block */
-    struct block_header* free_prev; /* Previous free block */
-    uint32_t magic;                 /* Must be BLOCK_MAGIC */
-    uint32_t padding;               /* Padding to 32 bytes */
+    size_t size;
+    uint32_t is_free;
+    struct block_header* next;
+    struct block_header* prev;
+    struct block_header* free_next;
+    struct block_header* free_prev;
+    uint32_t magic;
+    uint32_t padding;
 } block_header_t;
 
-/* Stack and heap memory */
 static uint8_t stack_pool[MAX_STACKS][STACK_SIZE] __attribute__((aligned(16)));
 static uint8_t stack_used[MAX_STACKS];
 
@@ -35,7 +28,6 @@ static block_header_t* heap_head = NULL;
 static block_header_t* free_list_head = NULL;
 static int memory_initialized = 0;
 
-/* ---------- Serial print helpers ---------- */
 static void mem_print_dec(uint32_t n) {
     char buf[12];
     int i = 0;
@@ -64,9 +56,6 @@ static void mem_print_hex(uint32_t n) {
     }
 }
 
-/* ---------- Free list ---------- */
-
-/* Add to the free list */
 static void free_list_insert(block_header_t* block) {
     if (block == NULL) {
         return;
@@ -79,7 +68,6 @@ static void free_list_insert(block_header_t* block) {
     free_list_head = block;
 }
 
-/* Remove from the free list */
 static void free_list_remove(block_header_t* block) {
     if (block == NULL) {
         return;
@@ -98,18 +86,15 @@ static void free_list_remove(block_header_t* block) {
     block->free_next = NULL;
 }
 
-/* ---------- Initialization ---------- */
 void memory_init(void) {
     if (memory_initialized) {
         return;
     }
 
-    /* All stacks free */
     for (int i = 0; i < MAX_STACKS; i++) {
         stack_used[i] = 0;
     }
 
-    /* Heap starts as one free block */
     heap_head = (block_header_t*)heap_pool;
     heap_head->size = HEAP_SIZE - sizeof(block_header_t);
     heap_head->is_free = 1;
@@ -128,8 +113,6 @@ void memory_init(void) {
     mem_print_hex((uint32_t)heap_pool);
     serial_puts(" [Explicit Free List Enabled]\n");
 }
-
-/* ---------- Stack allocation ---------- */
 
 /* Get a free stack. Returns NULL if none left. */
 void* alloc_stack(void) {
@@ -158,7 +141,6 @@ void* alloc_stack(void) {
     return NULL;
 }
 
-/* Same, but checks the size */
 void* alloc_stack_sized(size_t size) {
     if (size > STACK_SIZE) {
         serial_puts("[MEM] alloc_stack: requested size exceeds 4096 bytes\n");
@@ -167,7 +149,7 @@ void* alloc_stack_sized(size_t size) {
     return alloc_stack();
 }
 
-/* Free a stack. Bad pointers and double frees are ignored. */
+/* Free a stack */
 void free_stack(void* ptr) {
     if (ptr == NULL) {
         return;
@@ -198,11 +180,7 @@ void free_stack(void* ptr) {
     serial_puts("\n");
 }
 
-/* ---------- Heap allocation ---------- */
-
-/* First fit: use the first free block that is big enough.
- * Split it if much bigger. Returns NULL if nothing fits.
- */
+/* First fit: use the first free block that is big enough */
 void* kmalloc(size_t size) {
     if (!memory_initialized) {
         memory_init();
@@ -233,7 +211,6 @@ void* kmalloc(size_t size) {
                 new_block->magic = BLOCK_MAGIC;
                 new_block->padding = 0;
 
-                /* Link the new block after curr */
                 new_block->next = curr->next;
                 new_block->prev = curr;
                 if (curr->next != NULL) {
@@ -242,7 +219,6 @@ void* kmalloc(size_t size) {
                 curr->next = new_block;
                 curr->size = aligned_size;
 
-                /* Replace curr with new_block in the free list */
                 new_block->free_prev = curr->free_prev;
                 new_block->free_next = curr->free_next;
                 if (curr->free_prev != NULL) {
@@ -256,7 +232,6 @@ void* kmalloc(size_t size) {
                 curr->free_prev = NULL;
                 curr->free_next = NULL;
             } else {
-                /* Too small to split: use the whole block */
                 free_list_remove(curr);
             }
 
@@ -280,17 +255,12 @@ void* kmalloc(size_t size) {
     return NULL;
 }
 
-/* ---------- Heap deallocation ---------- */
-
-/* Free a heap block and merge it with free neighbours.
- * Bad pointers and double frees are ignored.
- */
+/* Free a block and merge it with free neighbours */
 void kfree(void* ptr) {
     if (ptr == NULL) {
         return;
     }
 
-    /* Inside the heap? */
     if ((uint8_t*)ptr < heap_pool || (uint8_t*)ptr >= heap_pool + HEAP_SIZE) {
         serial_puts("[MEM] kfree: pointer outside heap bounds ");
         mem_print_hex((uint32_t)ptr);
@@ -298,7 +268,6 @@ void kfree(void* ptr) {
         return;
     }
 
-    /* Aligned? */
     if (((uint32_t)ptr & 15) != 0) {
         serial_puts("[MEM] kfree: unaligned pointer ");
         mem_print_hex((uint32_t)ptr);
@@ -353,13 +322,11 @@ void kfree(void* ptr) {
             header->next->prev = prev_block;
         }
         header->magic = 0;
-        /* Already in the free list */
     } else {
         free_list_insert(header);
     }
 }
 
-/* ---------- Statistics ---------- */
 size_t memory_get_free_stacks(void) {
     size_t count = 0;
     for (int i = 0; i < MAX_STACKS; i++) {
@@ -414,12 +381,10 @@ size_t memory_get_free_blocks(void) {
     return count;
 }
 
-/* Bytes still in use (0 = no leaks) */
 int memory_check_leaks(void) {
     return (int)memory_get_allocated_bytes();
 }
 
-/* Print a leak report */
 void memory_verify_no_leaks(void) {
     size_t leaked_bytes = memory_get_allocated_bytes();
     size_t leaked_blocks = memory_get_allocated_blocks();
@@ -453,7 +418,6 @@ void memory_verify_no_leaks(void) {
     serial_puts("[MEM AUDIT] ========================================\n\n");
 }
 
-/* Free a finished process's stack */
 void process_cleanup_memory(void* stack_base) {
     if (stack_base != NULL) {
         free_stack(stack_base);
@@ -475,8 +439,6 @@ void memory_dump_stats(void) {
     serial_puts(" bytes)\n");
 }
 
-/* ---------- Self-tests ---------- */
-
 /* Memory tests */
 void memory_run_all_tests(void) {
     serial_puts("\n==================================================\n");
@@ -495,7 +457,6 @@ void memory_run_all_tests(void) {
                 stack_cycles_passed = 0;
             }
         }
-        /* Must fail: all used */
         if (alloc_stack() != NULL) {
             stack_cycles_passed = 0;
         }
@@ -518,12 +479,10 @@ void memory_run_all_tests(void) {
         ptrs[i] = kmalloc(sizes[i]);
     }
 
-    /* Free every second block */
     for (int i = 1; i < 10; i += 2) {
         kfree(ptrs[i]);
     }
 
-    /* Should reuse the holes */
     void* new_ptrs[5];
     for (int i = 0; i < 5; i++) {
         new_ptrs[i] = kmalloc(24);
@@ -547,9 +506,9 @@ void memory_run_all_tests(void) {
     void* b2 = kmalloc(128);
     void* b3 = kmalloc(128);
 
-    kfree(b1); /* Left */
-    kfree(b3); /* Right */
-    kfree(b2); /* Middle: merges all three */
+    kfree(b1);
+    kfree(b3);
+    kfree(b2);
 
     if (memory_get_free_blocks() == 1) {
         serial_puts("[TEST 3 PASS] Bidirectional coalescing merged all 3 blocks into 1.\n");
@@ -563,9 +522,9 @@ void memory_run_all_tests(void) {
 
     void* guard_ptr = kmalloc(64);
     kfree(guard_ptr);
-    kfree(guard_ptr); /* Double free */
+    kfree(guard_ptr);
 
-    kfree((void*)0x1000); /* Not a heap pointer */
+    kfree((void*)0x1000);
 
     /* Test 5: no leaks */
     serial_puts("\n--- Test 5: Final Memory Leak Audit ---\n");

@@ -8,7 +8,6 @@ static const char keymap[] =
     "\0\0" "1234567890-=" "\b\0" "qwertyuiop[]" "\n\0"
     "asdfghjkl;'`" "\0\\" "zxcvbnm,./" "\0*\0 ";
 
-/* Same, with Shift */
 static const char keymap_shift[] =
     "\0\0" "!@#$%^&*()_+" "\b\0" "QWERTYUIOP{}" "\n\0"
     "ASDFGHJKL:\"~" "\0|" "ZXCVBNM<>?" "\0*\0 ";
@@ -34,10 +33,9 @@ char console_getc(void)
         if (k_inb(0x64) & 1) {
             unsigned char sc = k_inb(0x60);
 
-            /* Shift pressed / released */
             if (sc == 0x2A || sc == 0x36) { shift_down = 1; continue; }
             if (sc == 0xAA || sc == 0xB6) { shift_down = 0; continue; }
-            if (sc & 0x80) { continue; }          /* Ignore key releases */
+            if (sc & 0x80) { continue; }
 
             if (sc < KEYMAP_LEN) {
                 char c = shift_down ? keymap_shift[sc] : keymap[sc];

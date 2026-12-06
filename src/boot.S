@@ -1,14 +1,14 @@
-/* boot.S - Multiboot header and kernel entry point */
+/* boot.S - Entry point: set up a stack, then call kmain() */
 .section .multiboot
 .align 4
-.long 0x1BADB002                    /* Multiboot magic number */
-.long 0x00000000                    /* Flags */
-.long -(0x1BADB002 + 0x00000000)   /* Checksum (magic + flags + checksum = 0) */
+.long 0x1BADB002                    /* Multiboot header, so QEMU/GRUB can load us */
+.long 0x00000000
+.long -(0x1BADB002 + 0x00000000)
 
 .section .bss
 .align 16
 stack_bottom:
-    .skip 16384                     /* 16 KB kernel stack */
+    .skip 16384
 stack_top:
 
 .section .text
@@ -16,8 +16,8 @@ stack_top:
 .extern kmain
 
 start:
-    cli                             /* Interrupts off */
-    mov $stack_top, %esp            /* Set up the stack */
+    cli
+    mov $stack_top, %esp
 
     /* Clear .bss so globals start at 0 */
     mov $__bss_start, %edi
@@ -26,7 +26,7 @@ start:
     xor %al, %al
     rep stosb
 
-    call kmain                      /* Start the C kernel */
+    call kmain
 
 .halt:
     cli

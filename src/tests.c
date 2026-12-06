@@ -1,4 +1,4 @@
-/* tests.c - Spawnable programs and demos */
+/* tests.c - Programs to spawn, and demos */
 #include "types.h"
 #include "serial.h"
 #include "vga.h"
@@ -9,11 +9,7 @@
 #include "ipc.h"
 #include "tests.h"
 
-void start_ipc_test(void);   /* In ipc_test.c */
-
-/* ---------- Print helpers ---------- */
-
-/* Print ">>> text <<<" */
+void start_ipc_test(void);
 
 void caption(const char* text)
 {
@@ -56,7 +52,6 @@ void print_dec(unsigned int n)
     }
 }
 
-/* Run processes until all are done */
 void run_until_done(void)
 {
     scheduler_set_running(1);
@@ -64,9 +59,7 @@ void run_until_done(void)
     scheduler_set_running(0);
 }
 
-/* ---------- Programs ---------- */
-
-#define WORK_PER_LETTER 3000000   /* Work per letter */
+#define WORK_PER_LETTER 3000000
 
 /* Letter for a process: pid 1 = A, 2 = B, ... */
 static char my_tag(void)
@@ -177,7 +170,6 @@ void print_programs(void)
     serial_puts("usage: spawn PROGRAM [PRIORITY 1-9]\n");
 }
 
-/* Start a program. Returns 1 on success. */
 int spawn_program(const char* name, int priority)
 {
     for (int i = 0; i < NUM_PROGRAMS; i++) {
@@ -207,10 +199,6 @@ int spawn_program(const char* name, int priority)
     return 0;
 }
 
-/* ---------- Demos ---------- */
-
-/* "memtest" */
-
 void demo_memory(void)
 {
     caption("MEMORY: stack allocation, free, reuse");
@@ -235,7 +223,7 @@ void demo_memory(void)
     serial_puts("\n");
 
     kfree(b);
-    void* d = kmalloc(100);              /* Reuses b's hole */
+    void* d = kmalloc(100);
     serial_puts("d="); print_hex((unsigned int)d);
     if (d == b) serial_puts("  PASS (hole reused)\n");
     else        serial_puts("  CHECK (not reused)\n");
@@ -243,7 +231,7 @@ void demo_memory(void)
     kfree(a);
     kfree(c);
     kfree(d);
-    void* e = kmalloc(200);              /* Fits only if blocks merged */
+    void* e = kmalloc(200);
     serial_puts("e="); print_hex((unsigned int)e);
     if (e == a) serial_puts("  PASS (coalesced)\n");
     else        serial_puts("  CHECK\n");
@@ -252,7 +240,6 @@ void demo_memory(void)
     memory_dump_stats();
 }
 
-/* "run" */
 void demo_run(void)
 {
     caption("SCHEDULER: round robin, context switch every quantum");
@@ -265,13 +252,12 @@ void demo_run(void)
     caption("back in the shell (try ps)");
 }
 
-/* "demo aging": high vs low priority, aging off then on */
-static unsigned int phase_start;   /* Phase start tick */
-static int phase_aging;            /* 1 = aging on */
+/* "demo aging": aging off, then on */
+static unsigned int phase_start;
+static int phase_aging;
 
 static void start_phase(int aging_on);
 
-/* HI: busy for 200 ticks */
 static void hi_proc(void)
 {
     unsigned int last = timer_ticks();
@@ -283,7 +269,6 @@ static void hi_proc(void)
     }
 }
 
-/* LO: shows when it first ran */
 static void lo_proc(void)
 {
     int first = 1;
@@ -335,14 +320,11 @@ void demo_aging(void)
     scheduler_set_aging(1);
 }
 
-/* "demo ipc" */
 void demo_ipc(void)
 {
     start_ipc_test();
     run_until_done();
 }
-
-/* ---------- "test": all demos ---------- */
 
 static void spawn_batch(void)
 {

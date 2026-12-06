@@ -1,9 +1,8 @@
-/* ipc.c - Message passing between processes */
+/* ipc.c - Messages between processes */
 #include "ipc.h"
 #include "process.h"
 #include "scheduler.h"
 
-/* Copy text, cut to MSG_LEN - 1 chars */
 static void copy_text(char* dst, const char* src)
 {
     int i = 0;
@@ -38,7 +37,6 @@ int ipc_send(int32_t to_pid, const char* text)
         return 0;                          /* Mailbox full */
     }
 
-    /* Add message at the tail */
     Message* slot = &m->msgs[m->tail];
     slot->sender = (me != NULL) ? me->pid : -1;
     copy_text(slot->text, text);
@@ -63,13 +61,12 @@ int ipc_receive(Message* out)
 
     unsigned int flags = irq_save();
 
-    /* Mailbox empty: block until a message arrives */
+    /* Mailbox empty: sleep until a message arrives */
     while (me->mailbox.count == 0) {
         set_state(me, BLOCKED);
-        scheduler_yield();                 /* Resumes here when woken */
+        scheduler_yield();
     }
 
-    /* Take the oldest message */
     Message* slot = &me->mailbox.msgs[me->mailbox.head];
     out->sender = slot->sender;
     copy_text(out->text, slot->text);

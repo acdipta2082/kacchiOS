@@ -1,9 +1,4 @@
-/* scheduler.c - Priority round-robin scheduler
- *
- * The ready queue is sorted by priority. Equal priorities take turns.
- * When a process uses up its quantum, the next one runs.
- * Aging: waiting processes slowly gain priority, so none starve.
- */
+/* scheduler.c - Priority round robin with aging */
 #include "process.h"
 #include "scheduler.h"
 #include "serial.h"
@@ -43,10 +38,8 @@ static PCB* ready_queue[MAX_READY_QUEUE];
 static int front = 0;
 static int rear = 0;
 static int count = 0;
-static PCB* idle_process = NULL;   /* The shell, runs when nothing else can */
+static PCB* idle_process = NULL;
 static void sort_queue(void);
-
-/* ---------- Ready queue ---------- */
 
 static int enqueue(PCB* p)
 {
@@ -66,7 +59,6 @@ static int enqueue(PCB* p)
 	return 0;
 }
 
-
 static PCB* dequeue(void)
 {
 	if (count == 0)
@@ -83,14 +75,11 @@ static PCB* dequeue(void)
 	return p;
 }
 
-
 void scheduler_set_idle(PCB* p)
 {
 	idle_process = p;
 }
 
-
-/* Next READY process (skips killed ones) */
 static PCB* pick_next(void)
 {
 	PCB* p;
@@ -114,10 +103,6 @@ void scheduler_init(void)
 	count = 0;
 }
 
-
-/* ---------- Scheduling ---------- */
-
-/* Switch to the next READY process. Call with interrupts off. */
 void schedule(void)
 {
 	sort_queue();
@@ -138,7 +123,6 @@ void schedule(void)
 		next_process = idle_process;
 	}
 
-	/* Still runnable: back of the queue */
 	if (old_process != NULL && old_process->state == CURRENT && old_process != idle_process)
 	{
 		enqueue(old_process);
@@ -177,13 +161,11 @@ void schedule(void)
     context_switch(old_process, next_process);
 }
 
-
 int scheduler_ready_count(void)
 {
 	return count;
 }
 
-/* Make a process READY and queue it. Returns 0 if not allowed. */
 int scheduler_add(PCB* p)
 {
 	if (p == NULL)
@@ -234,7 +216,7 @@ static int time_quantum = DEFAULT_QUANTUM;
 static int ticks_left = DEFAULT_QUANTUM;
 static int aging_enabled = 1;
 static int preemptive = 0;
-static int scheduling_on = 0;      /* 0 = off (shell mode) */
+static int scheduling_on = 0;
 
 /* Sort by priority, keep order for equals */
 static void sort_queue(void)
@@ -253,7 +235,6 @@ static void sort_queue(void)
 	}
 }
 
-/* Highest waiting priority, -1 if none */
 static int top_waiting_priority(void)
 {
 	int best = -1;
@@ -270,7 +251,7 @@ static int top_waiting_priority(void)
 	return best;
 }
 
-/* Aging: +1 priority every AGING_THRESHOLD ticks of waiting */
+/* Aging: waiting raises priority */
 static void age_waiting_processes(void)
 {
 	if (!aging_enabled)
@@ -338,7 +319,6 @@ void scheduler_tick(void)
 	/* Quantum used up */
 	ticks_left = time_quantum;
 
-	/* Keep running if no one waiting has equal or higher priority */
 	if (cur != NULL && cur != idle_process && cur->state == CURRENT &&
 	    cur->priority > top_waiting_priority())
 	{
@@ -360,10 +340,8 @@ void scheduler_yield(void)
 	sort_queue();
 	schedule();
 
-	irq_restore(flags);   /* Back here when resumed */
+	irq_restore(flags);
 }
-
-/* ---------- Settings ---------- */
 
 int scheduler_set_quantum(int ticks)
 {
@@ -406,7 +384,6 @@ int scheduler_set_priority(PCB* p, int priority)
 		return 0;
 	}
 
-	/* Keep within range */
 	if (priority < 0)
 	{
 		priority = 0;

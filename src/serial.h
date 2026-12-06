@@ -1,4 +1,4 @@
-/* serial.h - Serial port. serial_puts() is the main print function. */
+/* serial.h - Serial port */
 #ifndef SERIAL_H
 #define SERIAL_H
 
@@ -7,6 +7,6 @@
 void serial_init(void);
 void serial_putc(char c);
 void serial_puts(const char* str);
-char serial_getc(void);   /* Waits for a byte */
+char serial_getc(void);
 
 #endif

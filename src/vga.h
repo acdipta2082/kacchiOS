@@ -2,7 +2,6 @@
 #ifndef VGA_H
 #define VGA_H
 
-/* Colours */
 #define VGA_WHITE   0x07
 #define VGA_BRIGHT  0x0F
 #define VGA_GREEN   0x0A
@@ -11,7 +10,7 @@
 #define VGA_YELLOW  0x0E
 
 void vga_init(void);
-void vga_clear(void);                       /* Clear below the title bar */
+void vga_clear(void);
 void vga_putc(char c);
 void vga_set_color(unsigned char color);
 
