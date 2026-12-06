@@ -3,11 +3,10 @@
 A small bare-metal operating system for 32-bit x86, built for the
 CSE 3202 (Operating Systems Sessional) lab project at RUET.
 
-We started from the provided kacchiOS base, which could only boot and run a
-single null process that echoed input, and added the three required
-components: a **memory manager**, a **process manager** and a **scheduler**,
-plus a VGA console, a timer interrupt and an interactive shell for
-demonstrating them.
+kacchiOS runs directly on the hardware (inside QEMU), with no other operating
+system underneath. It has three main components: a **memory manager**, a
+**process manager** and a **scheduler**. A VGA console, a 100 Hz timer
+interrupt and an interactive shell let you use and demonstrate each of them.
 
 ## Features
 
@@ -179,7 +178,6 @@ kacchiOS/
 │   └── Makefile
 ├── docs/
 │   ├── Checklist.pdf
-│   ├── Project_Report.pdf
 │   └── Individual_Contribution.pdf
 ├── video/
 │   └── Demo_Video.mp4
@@ -187,6 +185,8 @@ kacchiOS/
 ```
 
 ## Team
+
+Series_22_Section_A_Group_01
 
 | Roll    | Name                     | Component                    |
 |---------|--------------------------|------------------------------|
