@@ -1,8 +1,4 @@
-/* types.h - Fixed-width integer types and NULL
- *
- * kacchiOS is built with -nostdinc, so the standard headers are not
- * available. These definitions assume the 32-bit i686 target.
- */
+/* types.h - Basic types (no standard library) */
 #ifndef TYPES_H
 #define TYPES_H
 

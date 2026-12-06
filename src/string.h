@@ -1,4 +1,4 @@
-/* string.h - Minimal string functions (no C library is linked) */
+/* string.h - Basic string functions */
 #ifndef STRING_H
 #define STRING_H
 

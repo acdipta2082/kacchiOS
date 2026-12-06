@@ -1,17 +1,17 @@
 # Makefile for kacchiOS
 #
 #   make            build kernel.elf
-#   make run        run in QEMU, serial console only
-#   make run-vga    run in QEMU with the VGA window (serial also on stdio)
-#   make run-curses run in QEMU with the VGA screen drawn in the terminal
-#   make debug      start QEMU paused, waiting for GDB on port 1234
-#   make clean      remove build output
+#   make run        run in the terminal
+#   make run-vga    run with the QEMU window
+#   make run-curses show the screen in the terminal
+#   make debug      wait for GDB on port 1234
+#   make clean      delete build files
 
 CC = gcc
 LD = ld
 AS = as
 
-# 32-bit freestanding code: no C library, no host headers
+# 32-bit, no standard library
 CFLAGS = -m32 -ffreestanding -O2 -Wall -Wextra -nostdinc \
          -fno-builtin -fno-stack-protector -I.
 ASFLAGS = --32

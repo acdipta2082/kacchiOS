@@ -1,4 +1,4 @@
-/* link.ld - Linker script: load the kernel at 1 MB */
+/* link.ld - Linker script (kernel at 1 MB) */
 OUTPUT_FORMAT(elf32-i386)
 ENTRY(start)
 
@@ -6,7 +6,7 @@ SECTIONS {
     . = 1M;
 
     .text : {
-        *(.multiboot)    /* Must come first: the bootloader looks in the first 8 KB */
+        *(.multiboot)    /* Must be first */
         *(.text*)
         *(.rodata*)
     }
@@ -16,13 +16,13 @@ SECTIONS {
     }
 
     .bss : {
-        __bss_start = .; /* boot.S zeroes everything between these two symbols */
+        __bss_start = .; /* boot.S clears this range */
         *(COMMON)
         *(.bss*)
         __bss_end = .;
     }
 
-    /* First page-aligned address after the kernel image */
+    /* End of the kernel */
     . = ALIGN(4096);
     __kernel_end = .;
 }

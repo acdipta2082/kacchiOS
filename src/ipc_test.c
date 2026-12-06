@@ -1,9 +1,4 @@
-/* ipc_test.c - Automatic test of IPC and the BLOCKED state ("demo ipc")
- *
- * A receiver waits for three messages while a sender delivers them one at
- * a time. The sender then checks that sending to a finished process fails
- * and that a mailbox rejects its 5th message.
- */
+/* ipc_test.c - "demo ipc": tests IPC and the BLOCKED state */
 #include "types.h"
 #include "serial.h"
 #include "process.h"
@@ -33,21 +28,21 @@ static void print_dec(unsigned int n)
     }
 }
 
-/* Busy-wait for n timer ticks (the timer may preempt us meanwhile). */
+/* Wait n timer ticks */
 static void wait_ticks(unsigned int n)
 {
     unsigned int start = timer_ticks();
     while (timer_ticks() - start < n) { }
 }
 
-/* Waits for and prints three messages, then exits. */
+/* Receives and prints 3 messages */
 static void receiver(void)
 {
     Message m;
 
     for (int i = 0; i < 3; i++) {
         serial_puts("[IPC] receiver waiting...\n");
-        ipc_receive(&m);                    /* BLOCKED until a message arrives */
+        ipc_receive(&m);                    /* Blocks here */
         serial_puts("[IPC] receiver got from pid ");
         print_dec(m.sender);
         serial_puts(": ");
@@ -57,7 +52,7 @@ static void receiver(void)
     serial_puts("[IPC] receiver done\n");
 }
 
-/* Stays alive without ever reading its mailbox, so the mailbox fills up. */
+/* Never reads its mailbox, so it fills up */
 static void lazy(void)
 {
     wait_ticks(200);
@@ -65,10 +60,10 @@ static void lazy(void)
 
 static void sender(void)
 {
-    /* Give the receiver time to block, then show it in the process table */
+    /* Let the receiver block */
     wait_ticks(50);
     serial_puts("\n[IPC] states while receiver waits:\n");
-    print_process_table();                  /* The receiver should be BLOCKED */
+    print_process_table();                  /* Receiver shows BLOCKED */
 
     ipc_send(receiver_pid, "hello");
     wait_ticks(20);
@@ -77,11 +72,11 @@ static void sender(void)
     ipc_send(receiver_pid, "kacchiOS");
     wait_ticks(20);
 
-    /* The receiver has exited by now, so this send must fail */
+    /* Receiver has exited: send must fail */
     serial_puts("\n[IPC] send to terminated pid: ");
     serial_puts(ipc_send(receiver_pid, "anyone?") ? "ok (unexpected)\n" : "FAILED (expected)\n");
 
-    /* Mailboxes are bounded: the first 4 sends succeed, the 5th is rejected */
+    /* 4 sends fit, the 5th must fail */
     PCB* z = process_create(lazy, "lazy", DEFAULT_PRIORITY);
     if (z != NULL) {
         for (int i = 1; i <= 5; i++) {
@@ -92,7 +87,7 @@ static void sender(void)
         }
     }
 
-    /* Let "lazy" finish, then clean up and show that nothing leaked */
+    /* Clean up and check for leaks */
     wait_ticks(250);
     process_reap();
     serial_puts("\n[IPC] test finished\n");
@@ -100,7 +95,7 @@ static void sender(void)
     memory_dump_stats();
 }
 
-/* Create the receiver and sender; they run when the scheduler is started. */
+/* Create the receiver and sender */
 void start_ipc_test(void)
 {
     serial_puts("\n[IPC] ===== IPC + BLOCKED state test =====\n");

@@ -1,9 +1,4 @@
-/* process.c - Process table and process lifecycle
- *
- * Keeps a fixed table of 32 PCBs. A process is created READY with its own
- * stack, runs when the scheduler picks it, becomes TERMINATED when it
- * returns or is killed, and its slot and stack are freed by process_reap().
- */
+/* process.c - Process table: create, kill and clean up processes */
 #include "process.h"
 #include "memory.h"
 #include "scheduler.h"
@@ -11,7 +6,7 @@
 
 #define PRINT(s) serial_puts(s)
 static void print_number(int32_t n);
-static int trace_on = 0;     /* When set, set_state() prints every state change */
+static int trace_on = 0;     /* 1 = print state changes */
 
 void process_set_trace(int on)
 {
@@ -19,13 +14,13 @@ void process_set_trace(int on)
 }
 
 static PCB process_table[MAX_PROCESSES];
-static PCB* current_process = NULL;   /* Process using the CPU right now */
+static PCB* current_process = NULL;   /* Running process */
 static int32_t next_pid = 1;
 static int process_table_initialized = 0;
 
 /* ---------- Helpers ---------- */
 
-/* Copy a name, truncating it to NAME_LEN - 1 characters. */
+/* Copy a name (cut if too long) */
 static void copy_name(char* dst, const char* src)
 {
     int i = 0;
@@ -36,7 +31,7 @@ static void copy_name(char* dst, const char* src)
     dst[i] = '\0';
 }
 
-/* Reset a table slot to UNUSED. */
+/* Empty a table slot */
 static void clear_slot(PCB* p)
 {
     p->pid = -1;
@@ -63,7 +58,7 @@ static void process_table_init(void)
     process_table_initialized = 1;
 }
 
-/* ---------- Current process and state ---------- */
+/* ---------- Current process ---------- */
 PCB* get_current_process(void)
 {
     return current_process;
@@ -74,7 +69,7 @@ void set_current_process(PCB* p)
     current_process = p;
 }
 
-/* All state changes go through here so "trace on" can show them. */
+/* Change state (printed when trace is on) */
 void set_state(PCB* p, int32_t state)
 {
     if (p == NULL) {
@@ -93,9 +88,9 @@ void set_state(PCB* p, int32_t state)
     p->state = state;
 }
 
-/* ---------- Lookup and display ---------- */
+/* ---------- Lookup ---------- */
 
-/* Find a live (non-UNUSED) process by PID, or return NULL. */
+/* Find a process by PID */
 PCB* get_process_by_pid(int32_t pid)
 {
     process_table_init();
@@ -157,7 +152,7 @@ static void print_number(int32_t n)
     }
 }
 
-/* Print s left-aligned in a column of the given width. */
+/* Print s padded to width */
 static void pad(const char* s, int width)
 {
     int len = 0;
@@ -192,9 +187,7 @@ void print_process_table(void)
 
 /* ---------- Process creation ---------- */
 
-/* Every new process starts here (see the stack frame built in
- * process_create). It enables interrupts so the timer can preempt it,
- * calls the process's entry function and exits when that returns. */
+/* Every new process starts here */
 static void process_trampoline(void)
 {
     if (scheduler_preemptive()) {
@@ -208,11 +201,10 @@ static void process_trampoline(void)
     }
 
     cur->entry();
-    process_exit();   /* The entry function returned: the process is done */
+    process_exit();   /* Done */
 }
 
-/* Create a READY process that will run entry(). Returns its PCB, or
- * NULL if the table, the stack pool or the ready queue is full. */
+/* Create a READY process. Returns NULL on failure. */
 PCB* process_create(void (*entry)(void), const char* name, int32_t priority)
 {
     process_reap();
@@ -227,7 +219,7 @@ PCB* process_create(void (*entry)(void), const char* name, int32_t priority)
 
     unsigned int flags = irq_save();
 
-    /* 1. Find a free table slot */
+    /* 1. Find a free slot */
     PCB* p = NULL;
     for (int i = 0; i < MAX_PROCESSES; i++) {
         if (process_table[i].state == UNUSED) {
@@ -240,20 +232,19 @@ PCB* process_create(void (*entry)(void), const char* name, int32_t priority)
         return NULL;
     }
 
-    /* 2. Get a stack from the memory manager */
+    /* 2. Get a stack */
     void* stack = alloc_stack();
     if (stack == NULL) {
         irq_restore(flags);
         return NULL;
     }
 
-    /* 3. Build the frame context_switch.S expects, as if the process had
-     *    already been switched out once. The stack grows down from the top. */
+    /* 3. Build the first stack frame for context_switch */
     uint32_t* sp = (uint32_t*)((uint8_t*)stack + STACK_SIZE);
-    *--sp = (uint32_t)process_exit;        /* 36(%esp): reached if the trampoline returns */
-    *--sp = (uint32_t)process_trampoline;  /* 32(%esp): context_switch's ret jumps here */
+    *--sp = (uint32_t)process_exit;        /* Return address */
+    *--sp = (uint32_t)process_trampoline;  /* First code to run */
     for (int i = 0; i < 8; i++) {
-        *--sp = 0;                         /* 0-28(%esp): registers restored by popal */
+        *--sp = 0;                         /* Registers for popal */
     }
 
     /* 4. Fill in the PCB */
@@ -267,7 +258,7 @@ PCB* process_create(void (*entry)(void), const char* name, int32_t priority)
     p->wait_ticks = 0;
     copy_name(p->name, name);
 
-    /* 5. Put it in the ready queue; undo everything if that fails */
+    /* 5. Add to the ready queue */
     if (!scheduler_add(p)) {
         free_stack(stack);
         clear_slot(p);
@@ -281,8 +272,7 @@ PCB* process_create(void (*entry)(void), const char* name, int32_t priority)
 
 /* ---------- Termination ---------- */
 
-/* End the calling process. Its stack is still in use, so it is only marked
- * TERMINATED here; process_reap() frees it later. Never returns. */
+/* End the current process. Its stack is freed later by reap. */
 void process_exit(void)
 {
     PCB* cur = get_current_process();
@@ -293,13 +283,13 @@ void process_exit(void)
 
     scheduler_yield();
 
-    /* Not reached: a TERMINATED process is never scheduled again */
+    /* Never reached */
     for (;;) {
         __asm__ volatile ("hlt");
     }
 }
 
-/* Kill a process by PID. Returns 1 on success, 0 if no such live process. */
+/* Kill a process. Returns 1 on success. */
 int process_terminate(int32_t pid)
 {
     PCB* p = get_process_by_pid(pid);
@@ -307,16 +297,15 @@ int process_terminate(int32_t pid)
         return 0;
     }
     if (p == get_current_process()) {
-        process_exit();      /* Killing ourselves: never returns */
+        process_exit();      /* Killing itself */
     }
-    set_state(p, TERMINATED);  /* process_reap() frees it later */
+    set_state(p, TERMINATED);  /* Freed later by reap */
     return 1;
 }
 
 /* ---------- Cleanup ---------- */
 
-/* Free the stack and table slot of every TERMINATED process except the
- * one running now (its stack is still in use). */
+/* Free the stacks and slots of TERMINATED processes */
 void process_reap(void)
 {
     process_table_init();
@@ -350,7 +339,7 @@ static void print_hex_p(unsigned int n)
     }
 }
 
-/* List which process owns which stack (used by the "mem" command). */
+/* Show which process owns which stack */
 void print_process_memory(void)
 {
     process_table_init();
